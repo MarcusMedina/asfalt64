@@ -1,0 +1,453 @@
+<!doctype html><html lang="sv"><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>Asfalt 64</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+<style>
+/* Layout: C64-ram (ljusblå) runt en mörkblå skärm, spelet centrerat, touchknappar under.
+   Medvetet ett enda utseende (C64-paletten), så inga ljusa/mörka varianter. */
+:root {
+  --border: #6c5eb5;
+  --screen: #352879;
+  --ink: #b8c76f;
+  --white: #ffffff;
+  --key: #959595;
+  --keyink: #352879;
+  --keyshade: #444444;
+  --gas: #9ad284;
+  --display: 'Press Start 2P', ui-monospace, 'Courier New', monospace;
+  color-scheme: dark;
+}
+html, body { min-height: 100%; }
+body {
+  margin: 0;
+  box-sizing: border-box;
+  background: var(--border);
+  color: var(--white);
+  font-family: var(--display);
+  padding-block: 14px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.stage {
+  width: min(100%, 900px);
+  width: min(100%, 900px, max(280px, calc((100dvh - 230px) * var(--ar, 1.6))));
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 8 / 5;
+  background: var(--screen);
+  image-rendering: pixelated;
+}
+.pad { display: flex; gap: 14px; }
+.grp { display: flex; gap: 10px; flex: 1; min-width: 0; }
+button {
+  flex: 1;
+  min-width: 0;
+  min-height: 60px;
+  padding: 0 6px;
+  font: inherit;
+  font-size: 12px;
+  border: 0;
+  border-radius: 0;
+  background: var(--key);
+  color: var(--keyink);
+  box-shadow: 0 4px 0 var(--keyshade);
+  cursor: pointer;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+button.gas { background: var(--gas); }
+button.on, button:active { transform: translateY(3px); box-shadow: 0 1px 0 var(--keyshade); }
+button:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+.hint { margin: 0; font-size: 8px; line-height: 1.8; text-align: center; color: var(--white); }
+</style>
+
+<main class="stage">
+  <canvas id="c" width="320" height="200" role="img" aria-label="Bilspel i C64-stil"></canvas>
+  <div class="pad">
+    <div class="grp">
+      <button data-k="l" aria-label="Styr vänster">&lt;</button>
+      <button data-k="r" aria-label="Styr höger">&gt;</button>
+    </div>
+    <div class="grp">
+      <button data-k="brk">BROMS</button>
+      <button data-k="gas" class="gas">GAS</button>
+    </div>
+  </div>
+  <p class="hint">PILTANGENTER STYR · UPP ELLER MELLANSLAG GAS · NER BROMS</p>
+  <p style="margin:0;text-align:center"><a href="https://ko-fi.com/marcusmedina" target="_blank" rel="noopener" style="display:inline-flex;align-items:center;min-height:44px;color:#fff;font-size:10px">☕ Bjud på en kaffe</a></p>
+</main>
+
+<script>
+(() => {
+'use strict';
+const cv = document.getElementById('c'), g = cv.getContext('2d');
+const VMAX = 40, VMIN = 6;
+let W, H, HY, RH, CC, RW, PY, KR, L, CX, K, DIST, SC, OFF, portrait = null;
+const stars = [];
+function setup() {
+  const p = innerHeight > innerWidth * 1.1;
+  if (p === portrait) return;
+  portrait = p;
+  if (p) { W = 240; H = 360; HY = 140; RW = 112; } else { W = 320; H = 200; HY = 78; RW = 125; }
+  RH = H - HY; CC = 1.066 * RH; PY = H - 18; CX = W / 2; K = HY / 78;
+  KR = 0.011 * Math.pow(122 / RH, 2) * (W / 320);
+  L = CC / (PY - HY);
+  cv.width = W; cv.height = H;
+  cv.style.aspectRatio = W + ' / ' + H;
+  document.documentElement.style.setProperty('--ar', String(W / H));
+  DIST = new Float32Array(H + 2); SC = new Float32Array(H + 2); OFF = new Float32Array(H + 2);
+  for (let y = HY + 1; y <= H; y++) { DIST[y] = CC / (y - HY); SC[y] = (y - HY) / RH; }
+  stars.length = 0;
+  let q = 7;
+  for (let i = 0; i < 16; i++) {
+    q = (q * 9301 + 49297) % 233280; const a = q / 233280;
+    q = (q * 9301 + 49297) % 233280;
+    stars.push([Math.floor(a * W), Math.floor((q / 233280) * 18 * K)]);
+  }
+}
+
+// C64-paletten (Pepto)
+const P = { blk:'#000000', wht:'#ffffff', red:'#68372b', cyn:'#70a4b2', pur:'#6f3d86', grn:'#588d43',
+            blu:'#352879', yel:'#b8c76f', org:'#6f4f25', brn:'#433900', lrd:'#9a6759', dgy:'#444444',
+            gry:'#6c6c6c', lgn:'#9ad284', lbl:'#6c5eb5', lgy:'#959595' };
+const CAR_COLS = [[P.cyn,P.lbl],[P.yel,P.org],[P.wht,P.lgy],[P.lbl,P.blu],[P.lgn,P.grn],[P.pur,P.blu]];
+const PERSON_COLS = [P.cyn,P.yel,P.wht,P.lgn,P.pur,P.lbl,P.org,P.lrd];
+const HOUSE_COLS = [P.wht,P.yel,P.lrd,P.cyn];
+setup();
+addEventListener('resize', setup);
+
+let mode = 'title', pos = 0, px = 0, v = 0, score = 0, hi = 0, time = 0, bg = 0, crashT = 0;
+let nextDeco = 4, carTimer = 1, tap = false, offroad = false;
+let traffic = [], deco = [], parts = [], pops = [], birds = [];
+let kmDone = 0, birdTimer = 2;
+try { hi = +localStorage.getItem('asfalt64-hi') || 0; } catch (e) {}
+
+
+// ---------- input ----------
+const keys = { l:0, r:0, gas:0, brk:0 }, touch = { l:0, r:0, gas:0, brk:0 };
+const map = { ArrowLeft:'l', KeyA:'l', ArrowRight:'r', KeyD:'r', ArrowUp:'gas', KeyW:'gas', Space:'gas', ArrowDown:'brk', KeyS:'brk' };
+addEventListener('keydown', e => { const k = map[e.code]; if (k) { keys[k] = 1; e.preventDefault(); } });
+addEventListener('keyup', e => { const k = map[e.code]; if (k) { keys[k] = 0; e.preventDefault(); } });
+addEventListener('blur', () => { for (const k in keys) keys[k] = 0; for (const k in touch) touch[k] = 0; });
+document.querySelectorAll('[data-k]').forEach(b => {
+  const k = b.dataset.k;
+  const on = e => { e.preventDefault(); touch[k] = 1; b.classList.add('on'); if (mode !== 'play') tap = true; };
+  const off = () => { touch[k] = 0; b.classList.remove('on'); };
+  b.addEventListener('pointerdown', on);
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach(n => b.addEventListener(n, off));
+  b.addEventListener('contextmenu', e => e.preventDefault());
+});
+cv.addEventListener('pointerdown', () => { tap = true; });
+
+// ---------- bana ----------
+function curveAt(w) {
+  const r = 0.95 * Math.sin(w * 0.0105) + 0.55 * Math.sin(w * 0.0263 + 1.3);
+  const a = Math.abs(r) - 0.3;
+  return (a > 0 ? Math.sign(r) * a / 1.2 : 0) * Math.min(1, w / 200);
+}
+function buildRoad() {
+  let dx = 0, off = 0;
+  for (let y = H - 1; y > HY; y--) { dx += curveAt(pos + DIST[y]) * KR; off += dx; OFF[y] = off; }
+  OFF[H] = 0;
+}
+
+// ---------- spel ----------
+function reset() {
+  pos = 0; px = 0; v = 10; score = 0; crashT = 0;
+  traffic = []; deco = []; parts = []; pops = []; birds = [];
+  kmDone = 0; birdTimer = 2;
+  nextDeco = 6; carTimer = 1.5;
+}
+function spawnDeco(z) {
+  for (const sd of [-1, 1]) {
+    if (Math.random() > 0.7) continue;
+    const r = Math.random(); let o;
+    if (r < 0.5) o = { k:'tree', lx: sd * (1.5 + Math.random() * 1.3), hw: 0.14 };
+    else if (r < 0.68) o = { k:'house', lx: sd * (2.3 + Math.random() * 0.7), hw: 0.75 };
+    else if (r < 0.88) o = { k:'person', lx: sd * (1.4 + Math.random() * 0.4), hw: 0.1 };
+    else o = { k:'tree', lx: sd * (1.4 + Math.random() * 1.0), hw: 0.14 };
+    o.z = z + Math.random() * 1.5; o.v = (Math.random() * 8) | 0; o.prev = 1e9;
+    deco.push(o);
+  }
+}
+function spawnCar() {
+  const zz = pos + 125;
+  const lanes = [-0.62, 0, 0.62].filter(l => !traffic.some(c => c.lx === l && Math.abs(c.z - zz) < 14));
+  if (!lanes.length) return;
+  const near = new Set(traffic.filter(c => Math.abs(c.z - zz) < 9).map(c => c.lx));
+  if (near.size >= 2) return;
+  traffic.push({ lx: lanes[(Math.random() * lanes.length) | 0], z: zz,
+    v: 9 + Math.random() * 11 + Math.min(5, score / 2500),
+    col: CAR_COLS[(Math.random() * CAR_COLS.length) | 0], prev: 1e9 });
+}
+function crash() {
+  mode = 'crash'; crashT = 0; v = 0;
+  if (score > hi) { hi = score; try { localStorage.setItem('asfalt64-hi', String(hi)); } catch (e) {} }
+  const cols = [P.yel, P.org, P.red, P.wht, P.lrd];
+  for (let i = 0; i < 46; i++) {
+    const a = Math.random() * 6.283, s = 20 + Math.random() * 90;
+    parts.push({ x: CX, y: PY - 8, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 50,
+      life: 0.6 + Math.random() * 0.9, c: cols[i % 5], s: 1 + ((Math.random() * 3) | 0) });
+  }
+}
+function update(dt) {
+  time += dt;
+  if (mode === 'title') { v = 16; px = Math.sin(time * 0.5) * 0.45; }
+  else if (mode === 'play') {
+    const gas = keys.gas || touch.gas, brk = keys.brk || touch.brk;
+    const st = ((keys.r || touch.r) ? 1 : 0) - ((keys.l || touch.l) ? 1 : 0);
+    if (gas) v += 14 * dt * (1 - v / VMAX * 0.7); else v -= 3.5 * dt;
+    if (brk) v -= 32 * dt;
+    offroad = Math.abs(px) > 1.12;
+    if (offroad) v -= 34 * dt;
+    v = Math.max(VMIN, Math.min(VMAX, v));
+    const c = curveAt(pos + 2.5);
+    px += st * 2.1 * dt * Math.min(1, v / 10) - c * (v / VMAX) * 1.1 * dt;
+    px = Math.max(-2.9, Math.min(2.9, px));
+  }
+  if (mode !== 'crash') { pos += v * dt; bg += curveAt(pos + 2.5) * v * dt * 0.9; }
+  else crashT += dt;
+  if (mode === 'play') { const km = Math.floor(pos * 0.0018); while (kmDone < km) { kmDone++; score++; } }
+
+  while (nextDeco < pos + 125) { spawnDeco(nextDeco); nextDeco += 2.4 + Math.random() * 5; }
+  if (mode !== 'crash') {
+    carTimer -= dt;
+    if (carTimer <= 0) {
+      spawnCar();
+      carTimer = Math.max(0.3, 1.3 - score / 7000) * (0.6 + Math.random() * 0.8) * (22 / Math.max(10, v));
+    }
+  }
+  if (mode !== 'crash') {
+    birdTimer -= dt;
+    if (birdTimer <= 0) {
+      const sd = Math.random() < 0.5 ? -1 : 1, n = 1 + ((Math.random() * 3) | 0);
+      const lx0 = sd * (1.6 + Math.random() * 2.4), alt0 = 0.9 + Math.random() * 1.2, sp = 6 + Math.random() * 8;
+      for (let i = 0; i < n; i++) birds.push({ z: pos + 120 + i * 1.2 + Math.random(), lx: lx0 + sd * i * 0.25,
+        alt: alt0 + Math.random() * 0.25, sp, v: (Math.random() * 8) | 0 });
+      birdTimer = 2 + Math.random() * 4;
+    }
+    for (const b of birds) b.z += b.sp * dt;
+  }
+  birds = birds.filter(b => b.z - pos > 0.3 && b.z - pos < 140);
+  for (const c of traffic) {
+    if (mode !== 'crash') c.z += c.v * dt;
+    const rel = c.z - pos;
+    if (mode === 'play' && c.prev > L && rel <= L) {
+      const gap = Math.abs(c.lx - px);
+      if (gap < 0.34) crash();
+      else {
+        score += 100;
+        pops.push({ x: Math.max(30, Math.min(W - 30, CX + (c.lx - px) * RW * SC[PY])), y: PY - 26, t: 0, s: '+100' });
+      }
+    }
+    c.prev = rel;
+  }
+  for (const d of deco) {
+    const rel = d.z - pos;
+    if (mode === 'play' && d.prev > L && rel <= L && Math.abs(d.lx - px) < d.hw + 0.15) crash();
+    d.prev = rel;
+  }
+  traffic = traffic.filter(c => c.z - pos > 0.3 && c.z - pos < 140);
+  deco = deco.filter(d => d.z - pos > 0.3);
+  for (const p of parts) { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 120 * dt; p.life -= dt; }
+  parts = parts.filter(p => p.life > 0);
+  for (const p of pops) p.t += dt;
+  pops = pops.filter(p => p.t < 1);
+}
+
+// ---------- ritning ----------
+function R(c, x, y, w, h) {
+  let x0 = Math.round(x), y0 = Math.round(y), x1 = Math.round(x + w), y1 = Math.round(y + h);
+  if (x1 <= x0) x1 = x0 + 1; if (y1 <= y0) y1 = y0 + 1;
+  g.fillStyle = c; g.fillRect(x0, y0, x1 - x0, y1 - y0);
+}
+function T(s, x, y, col, sz, al) {
+  g.font = (sz || 8) + 'px "Press Start 2P", ui-monospace, monospace';
+  g.textAlign = al || 'left'; g.textBaseline = 'top';
+  g.fillStyle = P.blk; g.fillText(s, x + 1, y + 1);
+  g.fillStyle = col; g.fillText(s, x, y);
+}
+const pad = n => String(n).padStart(6, '0');
+
+function car(cx, by, w, body, roof, lamp) {
+  const u = w / 16;
+  R(P.blk, cx - w / 2 + u * 0.5, by - u * 1.2, w - u, u * 1.2);
+  R(P.blk, cx - w / 2, by - u * 3.6, u * 3, u * 3.6);
+  R(P.blk, cx + w / 2 - u * 3, by - u * 3.6, u * 3, u * 3.6);
+  R(body, cx - u * 7, by - u * 6.6, u * 14, u * 4.2);
+  R(roof, cx - u * 5, by - u * 10, u * 10, u * 3.6);
+  R(P.blk, cx - u * 4, by - u * 9.4, u * 8, u * 2.4);
+  R(lamp, cx - u * 6.5, by - u * 5.6, u * 3, u * 1.6);
+  R(lamp, cx + u * 3.5, by - u * 5.6, u * 3, u * 1.6);
+  R(P.dgy, cx - u * 6, by - u * 2.6, u * 12, u * 1.4);
+  R(P.wht, cx - u * 1.5, by - u * 2.4, u * 3, u * 1);
+}
+function tree(cx, by, u, v) {
+  if (v & 1) {
+    R(P.brn, cx - u * 0.03, by - u * 0.3, u * 0.06, u * 0.3);
+    R(P.grn, cx - u * 0.25, by - u * 0.72, u * 0.5, u * 0.44);
+    R(P.lgn, cx - u * 0.25, by - u * 0.72, u * 0.5, u * 0.1);
+    R(P.lgn, cx - u * 0.25, by - u * 0.72, u * 0.1, u * 0.3);
+  } else {
+    R(P.brn, cx - u * 0.04, by - u * 0.14, u * 0.08, u * 0.14);
+    const t = [[0.52, 0.14], [0.4, 0.4], [0.26, 0.66]];
+    for (const [w, y] of t) {
+      R(P.grn, cx - u * w / 2, by - u * (y + 0.28), u * w, u * 0.28);
+      R(P.lgn, cx - u * w / 2, by - u * (y + 0.28), u * w * 0.22, u * 0.28);
+    }
+  }
+}
+function house(cx, by, u, v) {
+  const wall = HOUSE_COLS[v % 4], roof = (v & 4) ? P.brn : P.red;
+  R(wall, cx - u * 0.75, by - u * 0.6, u * 1.5, u * 0.6);
+  const n = Math.max(2, Math.min(24, Math.round(u * 0.2))), rh = u * 0.4 / n;
+  for (let i = 0; i < n; i++) {
+    const w = u * 1.7 * (1 - (i / n) * 0.85);
+    R(roof, cx - w / 2, by - u * 0.6 - (i + 1) * rh, w, rh + 0.5);
+  }
+  R(P.brn, cx - u * 0.08, by - u * 0.3, u * 0.16, u * 0.3);
+  R(P.cyn, cx - u * 0.55, by - u * 0.46, u * 0.2, u * 0.18);
+  R(P.cyn, cx + u * 0.35, by - u * 0.46, u * 0.2, u * 0.18);
+}
+function person(cx, by, u, seed) {
+  const up = (((time * 3 + seed) | 0) & 1) === 1, col = PERSON_COLS[seed];
+  R(P.dgy, cx - u * 0.045, by - u * 0.16, u * 0.035, u * 0.16);
+  R(P.dgy, cx + u * 0.01, by - u * 0.16, u * 0.035, u * 0.16);
+  R(col, cx - u * 0.05, by - u * 0.33, u * 0.1, u * 0.17);
+  R(P.lrd, cx - u * 0.035, by - u * 0.4, u * 0.07, u * 0.07);
+  R(P.lrd, cx - u * 0.078, by - u * 0.3, u * 0.025, u * 0.1);
+  R(P.lrd, cx + u * 0.053, by - (up ? u * 0.4 : u * 0.3), u * 0.025, u * 0.1);
+}
+
+function bird(cx, by, u, seed) {
+  const up = (((time * 7 + seed) | 0) & 1) === 1, s = u * 0.11, d = up ? -u * 0.05 : u * 0.04;
+  for (const [ox, oy, c] of [[1, 1, P.blk], [0, 0, P.wht]]) {
+    R(c, cx - u * 0.02 + ox, by + oy, u * 0.04, u * 0.03);
+    R(c, cx - u * 0.02 - s + ox, by + d * 0.4 + oy, s, u * 0.025);
+    R(c, cx - u * 0.02 - s * 1.9 + ox, by + d + oy, s * 0.9, u * 0.025);
+    R(c, cx + u * 0.02 + ox, by + d * 0.4 + oy, s, u * 0.025);
+    R(c, cx + u * 0.02 + s + ox, by + d + oy, s * 0.9, u * 0.025);
+  }
+}
+
+function draw() {
+  g.save();
+  let sx = 0, sy = 0;
+  if (mode === 'crash' && crashT < 0.6) { sx = ((Math.random() * 5) | 0) - 2; sy = ((Math.random() * 5) | 0) - 2; }
+  else if (mode === 'play' && offroad) { sy = Math.random() < 0.5 ? 1 : 0; }
+  g.translate(sx, sy);
+
+  // himmel
+  R(P.blu, -4, -4, W + 8, H + 8);
+  const bands = [[0, P.blu], [20, P.pur], [38, P.red], [54, P.lrd], [66, P.org], [73, P.yel]];
+  for (let i = 0; i < bands.length; i++) {
+    const y0 = Math.round(bands[i][0] * K), y1 = i + 1 < bands.length ? Math.round(bands[i + 1][0] * K) : HY + 1;
+    R(bands[i][1], -4, y0, W + 8, y1 - y0);
+  }
+  for (const [x, y] of stars) R(P.wht, x, y, 1, 1);
+  // sol med springor
+  const sunX = (((CX - bg * 0.15) % (W + 160)) + (W + 160)) % (W + 160) - 80;
+  const sunY = HY - 16;
+  for (let y = sunY - 26; y < HY; y++) {
+    const dy = y - sunY, hw = Math.sqrt(Math.max(0, 26 * 26 - dy * dy)), k = y - (sunY - 10);
+    if (hw < 1 || (k > 0 && (k % 7) < Math.floor(k / 7))) continue;
+    R(P.yel, sunX - hw, y, hw * 2, 1);
+  }
+  // berg
+  for (let x = 0; x < W; x += 2) {
+    const wx = x + bg * 0.6;
+    const h = Math.max(2, 22 + 10 * Math.sin(wx * 0.045) + 7 * Math.sin(wx * 0.11 + 1) + 4 * Math.sin(wx * 0.23));
+    R(P.blu, x, HY - h, 2, h);
+  }
+  // mark + väg
+  for (let y = HY + 1; y < H; y++) {
+    const d = DIST[y], u = RW * SC[y], cx = CX + OFF[y] - px * u, w = d + pos, ph = ((w / 3.4) | 0) & 1;
+    R(ph ? P.lgn : P.grn, -4, y, W + 8, 1);
+    R(ph ? P.red : P.wht, cx - u * 1.1, y, u * 2.2, 1);
+    R(ph ? P.gry : P.dgy, cx - u, y, u * 2, 1);
+    if ((((w / 2.4) | 0) % 2) === 0) {
+      const lw = Math.max(1, u * 0.03);
+      R(P.wht, cx - u * 0.333 - lw / 2, y, lw, 1);
+      R(P.wht, cx + u * 0.333 - lw / 2, y, lw, 1);
+    }
+  }
+  // objekt, längst bort först
+  const items = [];
+  for (const d of deco) { const rel = d.z - pos; if (rel > 0.4 && rel < 126) items.push({ rel, d }); }
+  for (const c of traffic) { const rel = c.z - pos; if (rel > 0.4 && rel < 126) items.push({ rel, c }); }
+  for (const b of birds) { const rel = b.z - pos; if (rel > 0.4 && rel < 126) items.push({ rel, b }); }
+  items.sort((a, b) => b.rel - a.rel);
+  for (const it of items) {
+    const t = CC / it.rel, y = HY + t, u = RW * t / RH;
+    const off = y >= H ? 0 : OFF[Math.max(HY + 1, Math.round(y))];
+    if (it.b) {
+      const bx = CX + off + (it.b.lx - px) * u;
+      if (bx > -350 && bx < W + 350) bird(bx, y - it.b.alt * u, u, it.b.v);
+      continue;
+    }
+    const o = it.d || it.c, cx = CX + off + (o.lx - px) * u;
+    if (cx < -350 || cx > W + 350) continue;
+    if (it.c) car(cx, y, 0.38 * u, it.c.col[0], it.c.col[1], P.red);
+    else if (o.k === 'tree') tree(cx, y, u, o.v);
+    else if (o.k === 'house') house(cx, y, u, o.v);
+    else person(cx, y, u, o.v);
+  }
+  // spelarens bil
+  if (mode !== 'crash') {
+    const bob = (mode === 'play' && v > 10 && (((time * 14) | 0) & 1)) ? 1 : 0;
+    car(CX, PY + bob, 0.38 * RW * SC[PY], P.lrd, P.red, (keys.brk || touch.brk) ? P.yel : P.red);
+  }
+  for (const p of parts) R(p.c, p.x, p.y, p.s, p.s);
+  g.restore();
+
+  // HUD och texter
+  for (const p of pops) T(p.s, p.x, p.y - p.t * 24, P.yel, 8, 'center');
+  T('POÄNG ' + pad(score), 6, 5, P.wht);
+  T('REKORD ' + pad(hi), W - 6, 5, P.yel, 8, 'right');
+  T(Math.round(v * 6.5) + ' KM/H', 6, H - 14, P.wht);
+  T((pos * 0.0018).toFixed(1) + ' KM', W - 6, H - 14, P.wht, 8, 'right');
+  if (mode === 'title') {
+    T('ASFALT 64', CX, 30, P.yel, 16, 'center');
+    T('KÖR TILLS DU KROCKAR', CX, 56, P.wht, 8, 'center');
+    if (((time * 2) | 0) % 2 === 0) T('TRYCK GAS', CX, Math.round(H * 0.7), P.wht, 8, 'center');
+  } else if (mode === 'crash') {
+    if (crashT < 0.08) R(P.wht, 0, 0, W, H);
+    if (crashT > 0.4) {
+      T('KROCK!', CX, 42, P.wht, 16, 'center');
+      T('POÄNG ' + pad(score), CX, 70, P.yel, 8, 'center');
+    }
+    if (crashT > 1.2 && ((time * 2) | 0) % 2 === 0) T('GAS = NY OMGÅNG', CX, Math.round(H * 0.7), P.wht, 8, 'center');
+  }
+}
+
+// ---------- loop ----------
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, Math.max(0, (now - last) / 1000)); last = now;
+  const go = keys.gas || touch.gas || tap;
+  if (mode === 'title' && go) { reset(); mode = 'play'; }
+  else if (mode === 'crash' && crashT > 1.2 && go) { reset(); mode = 'play'; }
+  tap = false;
+  update(dt); buildRoad(); draw();
+  requestAnimationFrame(frame);
+}
+if (document.fonts && document.fonts.load) document.fonts.load('8px "Press Start 2P"').catch(() => {});
+requestAnimationFrame(frame);
+})();
+</script>
+
+</body></html>
