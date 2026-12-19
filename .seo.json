@@ -1,0 +1,19 @@
+{
+  "name": "Asfalt 64",
+  "description": "Ett litet racingspel i Commodore 64-stil. Styr med piltangenterna, gas med upp eller mellanslag, broms med ner. Gratis i webbläsaren.",
+  "tagline": "Racingspel i Commodore 64-stil",
+  "languages": [
+    "sv"
+  ],
+  "category": "GameApplication",
+  "emoji": "🏎️",
+  "bg": "#352879",
+  "fg": "#B8C76F",
+  "keywords": [
+    "racingspel",
+    "Commodore 64",
+    "C64",
+    "retro"
+  ],
+  "url": "https://marcusmedina.github.io/asfalt64/"
+}
